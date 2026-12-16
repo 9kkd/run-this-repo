@@ -19,3 +19,14 @@ jobs:
           bash scripts/sandbox_run.sh --repo "$ws/repo" --image python:3.12-slim \
             --install 'pip install --no-cache-dir -q -r requirements.txt' \
             --run 'python -c "import flask, os; assert os.getuid() != 0; print(\"ok\")"' --timeout 300
+      - name: Sandbox with databases (Postgres + Redis, no internet)
+        run: |
+          ws="$(mktemp -d)"; cp -r tests/fixtures/with-db "$ws/repo"
+          out="$(bash scripts/sandbox_run.sh --repo "$ws/repo" --image python:3.12-slim \
+            --install 'pip install --no-cache-dir -q -r requirements.txt' --run 'python app.py' \
+            --service postgres --service redis --timeout 300)"
+          echo "$out"
+          grep -q 'postgres: run-this-repo' <<<"$out"
+          grep -q 'redis: sandbox' <<<"$out"
+          grep -q 'internet: blocked' <<<"$out"
+          test -z "$(docker ps -aq --filter label=run-this-repo=1)"

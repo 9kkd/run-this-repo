@@ -40,6 +40,20 @@ the published port on `127.0.0.1` will not reach them.
   Reject compose files that use `privileged`, `network_mode: host`, host paths, or the Docker socket.
 - Prefer the generic plan above unless the project only works through its Dockerfile.
 
-## Needs secrets / services
+## Needs a database
+`--service postgres|mysql|redis|mongo` (repeatable) starts a throwaway, in-memory database on
+a private network with no internet. The app sees:
+
+| Service | Host | Variables passed to the app |
+|---|---|---|
+| postgres | `postgres:5432` | `DATABASE_URL=postgres://app:app@postgres:5432/app`, `PGHOST` `PGUSER` `PGPASSWORD` `PGDATABASE`, `POSTGRES_*` |
+| mysql | `mysql:3306` | `DATABASE_URL=mysql://app:app@mysql:3306/app` (if no postgres), `MYSQL_*` |
+| redis | `redis:6379` | `REDIS_URL=redis://redis:6379/0`, `REDIS_HOST`, `REDIS_PORT` |
+| mongo | `mongo:27017` | `MONGODB_URI` / `MONGO_URL=mongodb://mongo:27017/app` |
+
+- Other variable names: add `--env NAME=value`, e.g. `--env DB_HOST=postgres`.
+- Prisma: `npx prisma migrate deploy` (or `db push`) at the start of `--run`. Django: `python manage.py migrate && …`.
+- Rails: `bin/rails db:prepare && …`.
+
+## Needs secrets
 - `.env.example` → ask the user which values matter; use dummies where possible; never ask for real keys in chat.
-- Needs Postgres/Redis → say so; optionally run the official image alongside on the same network (later version).

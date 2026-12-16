@@ -67,6 +67,9 @@ bash scripts/sandbox_run.sh --repo <path> --image python:3.12-slim \
 bash scripts/cleanup.sh <workspace>
 ```
 
+Projects that need a database: add `--service postgres` (or `mysql`, `redis`, `mongo`) — a
+throwaway, in-memory database on a private network, wired in through `DATABASE_URL` and friends.
+
 Behind a TLS-inspecting proxy (company network, cloud sandbox), add
 `--ca-bundle /path/to/ca.pem` so installs can verify certificates.
 

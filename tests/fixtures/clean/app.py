@@ -1,5 +1,5 @@
 from flask import Flask
-app = Flask(__name__)
+app = Flask(__name__)  # keep local state out of the module (must not look like a browser credential store)
 
 @app.get("/")
 def hi():

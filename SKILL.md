@@ -41,6 +41,7 @@ Prints JSON with:
 - `stack` — detected ecosystems (node, python, go, rust, ruby, java, docker, static site, …)
 - `plan` — suggested `image`, `install` and `run` commands, and `ports`
 - `risks` — red flags, each with `severity` (high/medium/low), `file`, and `why`
+- `plan.services` — databases the project expects (from dependencies, compose, `.env.example`, Prisma)
 - `summary` — name, description (from README / manifest), size, file count
 
 Then read the README yourself and, where the plan is unclear or wrong, the key
@@ -60,7 +61,8 @@ Before running anything, tell the user, briefly and in their language:
 2. Exactly how you plan to run it: image, install command, run command, ports,
    network during install and during run.
 3. The red flags found, high severity first, with file paths. Say plainly if none.
-4. Anything that needs them: API keys, a database, a GPU, a display.
+4. Anything that needs them: API keys, a GPU, a display. Databases are handled with
+   `--service` and need nothing from the user — just say which ones will be started.
 
 Then ask for a go-ahead. If any **high** risk was found, recommend not running it
 and require an explicit "yes, run it anyway". Never ask for real secrets in chat;
@@ -72,8 +74,15 @@ if the project needs a key, suggest a dummy value or stop there.
 bash "$SKILL_DIR/scripts/sandbox_run.sh" \
   --repo <clone-path> --image <image> \
   --install '<install command>' --run '<run command>' \
-  [--port 3000] [--run-network] [--timeout 300]
+  [--port 3000] [--run-network] [--timeout 300] [--service postgres] [--service redis]
 ```
+
+If the inspector's `plan.services` lists databases (postgres, mysql, redis, mongo), pass
+`--service` for each. They run as throwaway, in-memory containers on a private network
+with no internet; the app reaches them by host name (`postgres`, `redis`, …) and gets
+`DATABASE_URL`, `REDIS_URL`, `MONGODB_URI`, `PG*` / `MYSQL_*` variables. If the project
+reads differently named variables, map them with `--env NAME=value`. Schema
+migrations usually belong at the start of `--run` (e.g. `npx prisma migrate deploy && npm start`).
 
 What the sandbox enforces (see `references/safety-model.md`):
 - A **copy** of the repo is mounted; the original clone and the host are untouched.

@@ -2,6 +2,20 @@
 
 Each version below is published automatically as a GitHub release with a ready-to-install `run-this-repo.zip`.
 
+## [0.2.0] — 2026-12-16
+
+- **Databases:** `--service postgres|mysql|redis|mongo` starts a throwaway, in-memory database
+  on a private network with no internet, and passes `DATABASE_URL`, `REDIS_URL`, `MONGODB_URI`,
+  `PG*` and `MYSQL_*` to the app. The inspector now detects which databases a project needs
+  (dependencies, compose files, `.env.example`, Prisma schemas anywhere in the tree).
+- **Docker Hub rate limits:** official images fall back to the `mirror.gcr.io` and
+  `public.ecr.aws` mirrors.
+- **Fewer false alarms:** "local state" in an ordinary comment no longer looks like Chrome's
+  credential store (found on `rq/rq`); browser-credential matches now need browser context.
+- Verified on `rq/rq` (Redis) and `gothinkster/node-express-realworld-example-app` (Postgres via Prisma).
+
+**Install:** download `run-this-repo.zip` below. Claude apps: Settings → Capabilities → Skills → upload. Claude Code: unzip into `~/.claude/skills/`.
+
 ## [0.1.1] — 2026-12-16
 
 - **Fix:** on Linux as a normal (non-root) user, installs failed because the sandbox

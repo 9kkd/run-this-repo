@@ -32,7 +32,9 @@ PATTERNS: list[tuple[str, re.Pattern, str]] = [
      "decodes hidden content and runs it as a shell script"),
     ("high", re.compile(r"(~|\$HOME|%USERPROFILE%|homedir\(\)|Path\.home\(\)|expanduser\([\"']~)[^\n]{0,40}(\.ssh|\.aws|\.gnupg|\.config/gcloud|\.kube|\.docker/config)"),
      "touches credential folders in the home directory"),
-    ("high", re.compile(r"(Login Data|Local State|cookies\.sqlite|key[34]\.db|wallet\.dat|Exodus|MetaMask|\.electrum)", re.I),
+    ("high", re.compile(r"(User Data|Chrome|Chromium|Edge|Brave|Opera)[^\n]{0,80}(Login Data|Local State|Web Data|Cookies)\b"
+                        r"|\b(cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat)\b"
+                        r"|nkbihfbeogaeaoehlefnkodbefgpgknn"),  # MetaMask extension id
      "references browser credential stores or crypto wallets"),
     ("high", re.compile(r"discord(app)?\.com/api/webhooks|api\.telegram\.org/bot", re.I),
      "posts to a Discord webhook or Telegram bot (common exfiltration channel)"),
@@ -99,9 +101,9 @@ def rel(root: Path, p: Path) -> str:
     return str(p.relative_to(root))
 
 
-def detect(root: Path, files: set[str], read) -> tuple[list[str], dict]:
+def detect(root: Path, files: set[str], read, extra_text: str = "") -> tuple[list[str], dict]:
     stack: list[str] = []
-    plan: dict = {"image": None, "install": None, "run": None, "ports": [], "notes": []}
+    plan: dict = {"image": None, "install": None, "run": None, "ports": [], "services": [], "notes": []}
 
     def has(*names):
         return any(n in files for n in names)
@@ -182,6 +184,23 @@ def detect(root: Path, files: set[str], read) -> tuple[list[str], dict]:
     if not stack and "index.html" in files:
         stack.append("static")
         plan.update(image="python:3.12-slim", install="true", run="python -m http.server 8000 --bind 0.0.0.0", ports=[8000])
+    # Databases the project expects: from dependencies, compose images and example config.
+    manifest_text = "\n".join(filter(None, (read(n) for n in (
+        "package.json", "requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "Gemfile", "go.mod",
+        "Cargo.toml", "composer.json", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+        ".env.example", ".env.sample", ".env.template", "prisma/schema.prisma", "config/database.yml")))) + extra_text
+    service_signals = {
+        "postgres": r"""["'\s=](pg|postgres|psycopg2?(-binary)?|psycopg\[[a-z,]+\]|asyncpg|pgx|lib/pq|sqlx-postgres)["'\s=<>~^@:]|postgres(ql)?://|image:\s*["']?postgres|provider\s*=\s*"postgresql"|adapter:\s*postgresql""",
+        "mysql": r"""["'\s=](mysql2?|pymysql|mysqlclient|aiomysql|go-sql-driver/mysql)["'\s=<>~^@:]|mysql://|image:\s*["']?(mysql|mariadb)|provider\s*=\s*"mysql"|adapter:\s*mysql2""",
+        "redis": r"""["'\s=](redis|ioredis|bullmq|bull|go-redis|rq)["'\s=<>~^@:\[]|rediss?://|image:\s*["']?redis""",
+        "mongo": r"""["'\s=](mongoose|mongodb|pymongo|motor|mongo-driver)["'\s=<>~^@:]|mongodb(\+srv)?://|image:\s*["']?mongo|provider\s*=\s*.mongodb\b""",
+    }
+    for svc, rx in service_signals.items():
+        if re.search(rx, manifest_text, re.I | re.M):
+            plan["services"].append(svc)
+    if plan["services"]:
+        plan["notes"].append("needs " + ", ".join(plan["services"]) + ": pass --service for each; the app gets "
+                             "DATABASE_URL / REDIS_URL / MONGODB_URI and host names equal to the service name")
     if "Makefile" in files:
         plan["notes"].append("Makefile present: targets are shell commands — read them before running any")
     for env in (".env.example", ".env.sample", ".env.template"):
@@ -270,7 +289,10 @@ def main() -> int:
         if longest > 5000 and p.suffix.lower() in {".js", ".py", ".sh", ".ps1"} and ".min." not in p.name:
             flag("medium", r, f"a single line of {longest} characters (possible obfuscated payload)")
 
-    stack, pkg, plan = detect(root, top_files, read)
+    # Config that commonly lives below the top level (e.g. src/prisma/schema.prisma).
+    nested = "\n".join(filter(None, (safe_read(p, max_bytes) for p in all_files
+                                      if p.name in {"schema.prisma", "database.yml", "ormconfig.json", ".env.example"})))
+    stack, pkg, plan = detect(root, top_files, read, nested)
 
     # Install-time hooks: code that runs automatically during dependency install.
     scripts = pkg.get("scripts", {}) if pkg else {}

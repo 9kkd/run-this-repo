@@ -4,9 +4,13 @@
 # Usage:
 #   sandbox_run.sh --repo <clone-path> --image <image> --install '<cmd>' --run '<cmd>'
 #                  [--port N]... [--run-network] [--timeout SECONDS] [--memory 2g] [--cpus 2]
-#                  [--env KEY=VALUE]... [--ca-bundle PATH] [--keep]
+#                  [--env KEY=VALUE]... [--ca-bundle PATH] [--service NAME]... [--keep]
 #   --ca-bundle: extra trusted CA certificates (PEM) for networks behind a TLS-inspecting
 #                proxy (corporate networks, cloud sandboxes). Mounted read-only. TLS stays verified.
+#   --service:   start a throwaway database next to the app for the run phase:
+#                postgres | mysql | redis | mongo. Data lives in memory and is deleted
+#                afterwards. Connection details are passed to the app as environment
+#                variables (DATABASE_URL, REDIS_URL, MONGODB_URI, PGHOST, ...).
 #
 # Phases:
 #   1. install — network ON (to fetch dependencies), repo copy mounted read-write
@@ -18,7 +22,7 @@ die() { echo "sandbox: $*" >&2; exit 1; }
 
 repo="" image="" install="true" run="" timeout=300 memory="2g" cpus="2" pids=512
 run_network=0 keep=0
-ports=() envs=() ca=()
+ports=() envs=() ca=() services=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) repo="$2"; shift 2 ;;
@@ -38,8 +42,10 @@ while [[ $# -gt 0 ]]; do
                      -e NODE_EXTRA_CA_CERTS=/etc/rtr-ca.pem -e CURL_CA_BUNDLE=/etc/rtr-ca.pem
                      -e GIT_SSL_CAINFO=/etc/rtr-ca.pem -e CARGO_HTTP_CAINFO=/etc/rtr-ca.pem)
                  shift 2 ;;
+    --service) case "$2" in postgres|mysql|redis|mongo) services+=("$2") ;;
+                 *) die "unknown --service: $2 (postgres|mysql|redis|mongo)" ;; esac; shift 2 ;;
     --keep) keep=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -86,10 +92,29 @@ common=(
 # pip installs into the user base since the image's site-packages is read-only.
 pip_user=(-e PIP_USER=1)
 
+# Pull an image; if Docker Hub refuses (rate limit, outage), fall back to the official
+# mirrors of Docker Hub's library images (Google's mirror.gcr.io, then AWS public ECR).
+# Prints the usable image name.
+pull_image() {
+  local img="$1"
+  if docker pull --quiet "$img" >/dev/null 2>&1 || docker image inspect "$img" >/dev/null 2>&1; then
+    echo "$img"; return 0
+  fi
+  if [[ "$img" != */* ]]; then   # official library image, e.g. python:3.12-slim
+    local mirror
+    for mirror in "mirror.gcr.io/library/$img" "public.ecr.aws/docker/library/$img"; do
+      if docker pull --quiet "$mirror" >/dev/null 2>&1 || docker image inspect "$mirror" >/dev/null 2>&1; then
+        echo "$mirror"; return 0
+      fi
+    done
+  fi
+  return 1
+}
+
 log="$ws/sandbox.log"
 : >"$log"
 echo "== image: $image" | tee -a "$log"
-docker pull --quiet "$image" >/dev/null 2>&1 || docker image inspect "$image" >/dev/null 2>&1 || die "cannot pull image $image"
+image="$(pull_image "$image")" || die "cannot pull image (Docker Hub and its public.ecr.aws mirror both failed)"
 
 echo "== phase 1/2: install (network on): $install" | tee -a "$log"
 set +e
@@ -103,7 +128,69 @@ if [[ $install_rc -ne 0 ]]; then
   echo "RESULT=install_failed LOG=$log"; exit 3
 fi
 
+# ---- services (databases) for the run phase ----------------------------------------
+svcnet="" svc_ids=() svcenv=()
+cleanup_services() {
+  for c in "${svc_ids[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  [[ -n "$svcnet" ]] && docker network rm "$svcnet" >/dev/null 2>&1 || true
+}
+trap cleanup_services EXIT
+
+start_service() {  # $1 = postgres|mysql|redis|mongo
+  local svc="$1" img env=() caps=() ready tmp
+  case "$svc" in
+    postgres) img=postgres:16-alpine; tmp=/var/lib/postgresql/data
+              env=(-e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app)
+              caps=(--cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER)
+              ready="pg_isready -U app -d app"
+              svcenv+=(-e DATABASE_URL=postgres://app:app@postgres:5432/app -e PGHOST=postgres -e PGPORT=5432
+                       -e PGUSER=app -e PGPASSWORD=app -e PGDATABASE=app
+                       -e POSTGRES_HOST=postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app) ;;
+    mysql)    img=mysql:8.4; tmp=/var/lib/mysql
+              env=(-e MYSQL_ROOT_PASSWORD=root -e MYSQL_USER=app -e MYSQL_PASSWORD=app -e MYSQL_DATABASE=app)
+              caps=(--cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER)
+              ready="mysqladmin ping -h 127.0.0.1 -uapp -papp --silent"
+              svcenv+=(-e MYSQL_HOST=mysql -e MYSQL_PORT=3306 -e MYSQL_USER=app -e MYSQL_PASSWORD=app -e MYSQL_DATABASE=app)
+              [[ " ${services[*]} " == *" postgres "* ]] || svcenv+=(-e DATABASE_URL=mysql://app:app@mysql:3306/app) ;;
+    redis)    img=redis:7-alpine; tmp=/data
+              caps=(--cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER)
+              ready="redis-cli ping"
+              svcenv+=(-e REDIS_URL=redis://redis:6379/0 -e REDIS_HOST=redis -e REDIS_PORT=6379) ;;
+    mongo)    img=mongo:7; tmp=/data/db
+              caps=(--cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER)
+              ready="mongosh --quiet --eval db.runCommand({ping:1}).ok"
+              svcenv+=(-e MONGODB_URI=mongodb://mongo:27017/app -e MONGO_URL=mongodb://mongo:27017/app) ;;
+  esac
+  echo "== service: $svc ($img), in-memory, reachable from the app as host '$svc'" | tee -a "$log"
+  img="$(pull_image "$img")" || die "cannot pull the $svc image"
+  # Official images, not repository code: they get the few capabilities their entrypoints
+  # need to drop to their own user, and nothing else. Data on tmpfs, no published ports.
+  local id
+  # No --rm, so a failed service's log can still be read; cleanup_services removes it.
+  id="$(docker run -d --name "$name-svc-$svc" --network "$svcnet" --network-alias "$svc" \
+        --cap-drop ALL "${caps[@]}" --security-opt no-new-privileges \
+        --memory 1g --pids-limit 512 --tmpfs "$tmp:rw,size=1g" --label run-this-repo=1 \
+        "${env[@]}" "$img")"
+  svc_ids+=("$id")
+  for _ in $(seq 1 90); do
+    docker exec "$id" sh -c "$ready" >/dev/null 2>&1 && { echo "== service $svc ready" | tee -a "$log"; return 0; }
+    [[ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" == true ]] || break
+    sleep 1
+  done
+  docker logs --tail 20 "$id" 2>&1 | tee -a "$log"
+  die "service $svc did not become ready"
+}
+
+if [[ ${#services[@]} -gt 0 ]]; then
+  # --internal: the network has no route out, so services and the app can talk to each
+  # other but not to the internet (unless the app also gets --run-network).
+  svcnet="$name-net"
+  docker network create --internal --label run-this-repo=1 "$svcnet" >/dev/null
+  for s in "${services[@]}"; do start_service "$s"; done
+fi
+
 net=(--network none)
+[[ -n "$svcnet" ]] && net=(--network "$svcnet")
 [[ $run_network -eq 1 ]] && net=(--network bridge)
 pub=()
 for p in "${ports[@]}"; do pub+=(-p "127.0.0.1:$p:$p"); done
@@ -116,8 +203,12 @@ fi
 echo "== phase 2/2: run (network $([[ $run_network -eq 1 ]] && echo on || echo off)): $run" | tee -a "$log"
 [[ ${#ports[@]} -gt 0 ]] && echo "== ports: ${ports[*]} -> http://127.0.0.1:<port>" | tee -a "$log"
 set +e
-timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${ca[@]}" "${envs[@]}" "${net[@]}" "${pub[@]}" \
-  --name "$name-run" "$image" sh -c "$run" 2>&1 | tee -a "$log"
+docker create "${common[@]}" "${pip_user[@]}" "${ca[@]}" "${svcenv[@]}" "${envs[@]}" "${net[@]}" "${pub[@]}" \
+  --name "$name-run" "$image" sh -c "$run" >/dev/null
+# With --run-network the app sits on the default bridge (for ports / internet) and is
+# also attached to the services network.
+if [[ -n "$svcnet" && $run_network -eq 1 ]]; then docker network connect "$svcnet" "$name-run"; fi
+timeout --kill-after=10 "$timeout" docker start -a "$name-run" 2>&1 | tee -a "$log"
 run_rc=${PIPESTATUS[0]}
 set -e
 docker rm -f "$name-run" >/dev/null 2>&1 || true

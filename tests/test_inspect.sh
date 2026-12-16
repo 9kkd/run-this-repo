@@ -17,6 +17,7 @@ check "evil: flags curl | sh"            '[[ $(j "$evil" "any(\"pipes it\" in r[
 check "evil: flags ~/.ssh access"        '[[ $(j "$evil" "any(\"credential folders\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
 check "evil: flags discord webhook"      '[[ $(j "$evil" "any(\"Discord\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
 check "evil: flags prompt injection"     '[[ $(j "$evil" "any(\"AI agent\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "evil: flags Chrome Login Data"    '[[ $(j "$evil" "any(\"browser credential\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
 check "evil: flags eval(atob)"           '[[ $(j "$evil" "any(\"obfuscation\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
 check "clean: risk level low"            '[[ $(j "$clean" "d[\"risk_level\"]") == low ]]'
 check "clean: detects python"            '[[ $(j "$clean" "\"python\" in d[\"stack\"]") == True ]]'
@@ -26,6 +27,11 @@ check "clean: flask port 5000"           '[[ $(j "$clean" "d[\"plan\"][\"ports\"
 docs="$(python3 -I "$insp" "$here/fixtures/docs-only")"
 check "docs: curl|sh in docs is only low" '[[ $(j "$docs" "d[\"risk_level\"]") == low ]]'
 check "docs: still reported"              '[[ $(j "$docs" "len(d[\"risks\"]) > 0") == True ]]'
+
+db="$(python3 -I "$insp" "$here/fixtures/with-db")"
+check "db: detects postgres + redis"      '[[ $(j "$db" "\",\".join(d[\"plan\"][\"services\"])") == postgres,redis ]]'
+check "db: risk level low"                '[[ $(j "$db" "d[\"risk_level\"]") == low ]]'
+check "clean: needs no services"          '[[ $(j "$clean" "d[\"plan\"][\"services\"]") == "[]" ]]'
 
 # fetch.sh input validation (no network needed for rejections)
 f="$here/../scripts/fetch.sh"

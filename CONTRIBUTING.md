@@ -17,5 +17,5 @@ shellcheck -S warning scripts/*.sh tests/*.sh
 Never weaken a sandbox default (see `references/safety-model.md`) without discussing it in an issue first.
 
 ## Releasing
-Add a new `## [X.Y.Z]` section at the top of `CHANGELOG.md` and push to main. GitHub Actions tests, builds
+Add a new `## [X.Y.Z]` section at the top of `CHANGELOG.md` and push to main. Once the full test workflow passes, GitHub Actions builds
 `run-this-repo.zip`, tags `vX.Y.Z` and publishes the release.

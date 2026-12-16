@@ -1,18 +1,25 @@
 name: release
-# Releases are driven by CHANGELOG.md: when the newest "## [X.Y.Z]" heading on main
-# has no matching vX.Y.Z release yet, test, build run-this-repo.zip and publish it.
+# Releases are driven by CHANGELOG.md: after the full "test" workflow passes on main,
+# if the newest "## [X.Y.Z]" heading has no vX.Y.Z release yet, build run-this-repo.zip
+# from exactly the tested commit and publish it.
 on:
-  push:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
     branches: [main]
-    paths: ["CHANGELOG.md"]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Read version
         id: v
         run: |
@@ -38,5 +45,5 @@ jobs:
           TAG: ${{ steps.v.outputs.tag }}
         run: |
           notes="$(awk -v v="${TAG#v}" '$0 ~ "^## \\["v"\\]"{f=1;next} /^## \[/{f=0} f' CHANGELOG.md)"
-          gh release create "$TAG" dist/run-this-repo.zip --target "$GITHUB_SHA" \
+          gh release create "$TAG" dist/run-this-repo.zip --target "$SHA" \
             --title "run-this-repo $TAG" --notes "${notes:-See CHANGELOG.md}"
