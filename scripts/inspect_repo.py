@@ -57,6 +57,20 @@ PATTERNS: list[tuple[str, re.Pattern, str]] = [
      "references a paste / tunnel / request-capture service"),
 ]
 
+DOC_EXT = {".md", ".txt", ".html", ".rst"}
+
+
+def is_docs_or_ci(r: str) -> bool:
+    """Files that describe commands or run on CI servers, not on the user's machine."""
+    parts = r.lower().split("/")
+    return (Path(r).suffix.lower() in DOC_EXT or parts[0] in {"docs", "doc", ".github", ".gitlab", ".circleci"}
+            or any(p in {"docs", "doc"} for p in parts[:-1]) or r.lower().endswith(("methods.yml", "mkdocs.yml")))
+
+
+def is_test_data(r: str) -> bool:
+    return any(p in {"test", "tests", "fixtures", "testdata", "__tests__", "spec"} for p in r.lower().split("/")[:-1])
+
+
 NPM_LIFECYCLE = ("preinstall", "install", "postinstall", "prepare", "prepublish")
 
 
@@ -219,7 +233,10 @@ def main() -> int:
         total += st.st_size
         ext = p.suffix.lower()
         if ext in BINARY_EXT:
-            flag("medium", r, "ships a prebuilt binary — cannot be reviewed as source")
+            if is_test_data(r):
+                flag("low", r, "binary file in test data")
+            else:
+                flag("medium", r, "ships a prebuilt binary — cannot be reviewed as source")
         elif st.st_mode & 0o111 and ext not in TEXT_EXT:
             head = b""
             try:
@@ -240,9 +257,14 @@ def main() -> int:
         if text is None:
             continue
         r = rel(root, p)
+        docs = is_docs_or_ci(r)
         for sev, rx, why in PATTERNS:
             m = rx.search(text)
             if m:
+                # Docs and CI describe commands for humans / CI servers; they do not run on
+                # this machine. Keep AI-targeted text at full severity: it targets the agent itself.
+                if docs and "AI agent" not in why:
+                    sev, why = "low", why + " (in docs / CI config, not executed locally)"
                 flag(sev, r, why, text.count("\n", 0, m.start()) + 1)
         longest = max((len(l) for l in text.splitlines()), default=0)
         if longest > 5000 and p.suffix.lower() in {".js", ".py", ".sh", ".ps1"} and ".min." not in p.name:

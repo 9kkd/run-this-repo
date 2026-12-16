@@ -21,6 +21,11 @@ the published port on `127.0.0.1` will not reach them.
 - Libraries with no entry point: run the test suite (`pip install pytest && pytest -q`) or a one-line import.
 - ML projects (torch etc.): large downloads, often need a GPU — warn before installing.
 
+## CLIs in general
+- The sandbox has no terminal and no stdin. Some CLIs then think input is piped in
+  (HTTPie: pass `--ignore-stdin`). Prefer `--help`, `--version` and an offline example
+  as the smoke test, e.g. `http --ignore-stdin --offline POST example.org a=1`.
+
 ## Go (`go.mod`)
 - Image: `golang:1.23` (match the `go` line in go.mod). Build to `/work/.rtr-bin/app`, which is on PATH.
 
