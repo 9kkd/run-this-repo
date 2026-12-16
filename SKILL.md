@@ -87,6 +87,14 @@ What the sandbox enforces (see `references/safety-model.md`):
   isolated network, so `--port` requires `--run-network`: tell the user that serving
   a web UI means the app also gets outbound network while it runs.
 
+If the network inspects TLS (corporate proxy, cloud sandbox) and installs fail with
+`CERTIFICATE_VERIFY_FAILED`, pass the network's CA file with `--ca-bundle <pem>` (in
+Claude Code cloud sessions: `/root/.ccr/ca-bundle.crt`). Never disable TLS verification.
+
+If the Docker CLI exists but the daemon is not running, say so; on a Linux machine
+the user controls (or a disposable cloud container) you may start it with
+`sudo systemctl start docker` or `dockerd &` after telling them.
+
 If Docker is not available, stop and say so. Do **not** fall back to running on
 the host. The only exception: the session itself is already a disposable cloud
 container with no user secrets, and the user explicitly agrees — say this

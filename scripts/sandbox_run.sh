@@ -4,7 +4,9 @@
 # Usage:
 #   sandbox_run.sh --repo <clone-path> --image <image> --install '<cmd>' --run '<cmd>'
 #                  [--port N]... [--run-network] [--timeout SECONDS] [--memory 2g] [--cpus 2]
-#                  [--env KEY=VALUE]... [--keep]
+#                  [--env KEY=VALUE]... [--ca-bundle PATH] [--keep]
+#   --ca-bundle: extra trusted CA certificates (PEM) for networks behind a TLS-inspecting
+#                proxy (corporate networks, cloud sandboxes). Mounted read-only. TLS stays verified.
 #
 # Phases:
 #   1. install — network ON (to fetch dependencies), repo copy mounted read-write
@@ -16,7 +18,7 @@ die() { echo "sandbox: $*" >&2; exit 1; }
 
 repo="" image="" install="true" run="" timeout=300 memory="2g" cpus="2" pids=512
 run_network=0 keep=0
-ports=() envs=()
+ports=() envs=() ca=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) repo="$2"; shift 2 ;;
@@ -29,8 +31,15 @@ while [[ $# -gt 0 ]]; do
     --memory) memory="$2"; shift 2 ;;
     --cpus) cpus="$2"; shift 2 ;;
     --env) [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "bad --env: $2"; envs+=("-e" "$2"); shift 2 ;;
+    --ca-bundle) [[ -f "$2" ]] || die "--ca-bundle: no such file: $2"
+                 cab="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+                 ca=(-v "$cab:/etc/rtr-ca.pem:ro" -e SSL_CERT_FILE=/etc/rtr-ca.pem
+                     -e REQUESTS_CA_BUNDLE=/etc/rtr-ca.pem -e PIP_CERT=/etc/rtr-ca.pem
+                     -e NODE_EXTRA_CA_CERTS=/etc/rtr-ca.pem -e CURL_CA_BUNDLE=/etc/rtr-ca.pem
+                     -e GIT_SSL_CAINFO=/etc/rtr-ca.pem -e CARGO_HTTP_CAINFO=/etc/rtr-ca.pem)
+                 shift 2 ;;
     --keep) keep=1; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -78,7 +87,7 @@ docker pull --quiet "$image" >/dev/null 2>&1 || docker image inspect "$image" >/
 
 echo "== phase 1/2: install (network on): $install" | tee -a "$log"
 set +e
-timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${envs[@]}" \
+timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${ca[@]}" "${envs[@]}" \
   --name "$name-install" --network bridge \
   "$image" sh -c "$install" 2>&1 | tee -a "$log"
 install_rc=${PIPESTATUS[0]}
@@ -101,7 +110,7 @@ fi
 echo "== phase 2/2: run (network $([[ $run_network -eq 1 ]] && echo on || echo off)): $run" | tee -a "$log"
 [[ ${#ports[@]} -gt 0 ]] && echo "== ports: ${ports[*]} -> http://127.0.0.1:<port>" | tee -a "$log"
 set +e
-timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${envs[@]}" "${net[@]}" "${pub[@]}" \
+timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${ca[@]}" "${envs[@]}" "${net[@]}" "${pub[@]}" \
   --name "$name-run" "$image" sh -c "$run" 2>&1 | tee -a "$log"
 run_rc=${PIPESTATUS[0]}
 set -e
