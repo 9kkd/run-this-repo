@@ -1,5 +1,7 @@
 # Changelog
 
+Each version below is published automatically as a GitHub release with a ready-to-install `run-this-repo.zip`.
+
 ## [0.1.0] — 2026-12-16
 
 First public version.
