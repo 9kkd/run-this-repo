@@ -1,7 +1,11 @@
 name: release
+# Releases are driven by CHANGELOG.md: when the newest "## [X.Y.Z]" heading on main
+# has no matching vX.Y.Z release yet, test, build run-this-repo.zip and publish it.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["CHANGELOG.md"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -9,18 +13,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read version
+        id: v
+        run: |
+          ver="$(grep -m1 -oP '^## \[\K[0-9]+\.[0-9]+\.[0-9]+(?=\])' CHANGELOG.md)"
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+          if gh release view "v$ver" >/dev/null 2>&1; then echo "exists=1" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Test before releasing
+        if: steps.v.outputs.exists != '1'
         run: bash tests/test_inspect.sh
       - name: Build skill zip
+        if: steps.v.outputs.exists != '1'
         run: |
           mkdir -p dist/run-this-repo
           cp -r SKILL.md LICENSE README.md README.ar.md scripts references dist/run-this-repo/
           find dist -name '__pycache__' -prune -exec rm -rf {} +
           (cd dist && zip -qr run-this-repo.zip run-this-repo)
       - name: Publish release
+        if: steps.v.outputs.exists != '1'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
-          notes="$(awk -v v="${GITHUB_REF_NAME#v}" '$0 ~ "^## \\["v"\\]"{f=1;next} /^## \[/{f=0} f' CHANGELOG.md)"
-          gh release create "$GITHUB_REF_NAME" dist/run-this-repo.zip \
-            --title "run-this-repo $GITHUB_REF_NAME" --notes "${notes:-See CHANGELOG.md}"
+          notes="$(awk -v v="${TAG#v}" '$0 ~ "^## \\["v"\\]"{f=1;next} /^## \[/{f=0} f' CHANGELOG.md)"
+          gh release create "$TAG" dist/run-this-repo.zip --target "$GITHUB_SHA" \
+            --title "run-this-repo $TAG" --notes "${notes:-See CHANGELOG.md}"
