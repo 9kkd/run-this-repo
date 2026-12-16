@@ -1,0 +1,16 @@
+name: New red flag · علامة خطر جديدة
+description: A malicious pattern the inspector should catch
+labels: ["red-flag"]
+body:
+  - type: textarea
+    id: pattern
+    attributes:
+      label: Pattern · النمط
+      description: Describe it and give an INERT example (no working payloads, no live URLs).
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Where it was seen · وين شفته
+      description: Advisory or write-up link, if public.

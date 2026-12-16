@@ -1,0 +1,26 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test before releasing
+        run: bash tests/test_inspect.sh
+      - name: Build skill zip
+        run: |
+          mkdir -p dist/run-this-repo
+          cp -r SKILL.md LICENSE README.md README.ar.md scripts references dist/run-this-repo/
+          find dist -name '__pycache__' -prune -exec rm -rf {} +
+          (cd dist && zip -qr run-this-repo.zip run-this-repo)
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="$(awk -v v="${GITHUB_REF_NAME#v}" '$0 ~ "^## \\["v"\\]"{f=1;next} /^## \[/{f=0} f' CHANGELOG.md)"
+          gh release create "$GITHUB_REF_NAME" dist/run-this-repo.zip \
+            --title "run-this-repo $GITHUB_REF_NAME" --notes "${notes:-See CHANGELOG.md}"

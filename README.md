@@ -1,5 +1,9 @@
 # run-this-repo — شغّلها لي
 
+[![test](https://github.com/9kkd/run-this-repo/actions/workflows/test.yml/badge.svg)](https://github.com/9kkd/run-this-repo/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/9kkd/run-this-repo)](https://github.com/9kkd/run-this-repo/releases/latest)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **A Claude skill that runs any GitHub project for you — safely.**
 Give Claude a GitHub link, and it clones the repository without executing anything,
 checks it for red flags, tells you what it found and how it plans to run it, and then
@@ -42,11 +46,12 @@ Requires **Docker** (running) and **git**, **bash**, **python3** on the machine 
 
 **Claude Code** — personal skill:
 ```bash
-git clone https://github.com/<you>/run-this-repo ~/.claude/skills/run-this-repo
+git clone https://github.com/9kkd/run-this-repo ~/.claude/skills/run-this-repo
 ```
 or per project: clone into `.claude/skills/run-this-repo` inside your project.
 
-**Claude apps (claude.ai / desktop)** — download this repo as a ZIP and upload it under
+**Claude apps (claude.ai / desktop)** — download `run-this-repo.zip` from the
+[latest release](https://github.com/9kkd/run-this-repo/releases/latest) and upload it under
 Settings → Capabilities → Skills.
 
 Then just ask: *"run https://github.com/owner/repo"* or *"شغّل لي هذا المشروع"*.
@@ -84,6 +89,9 @@ heuristic — "no red flags" is not a guarantee. For code you believe is hostile
 a throwaway VM. Details in the safety model.
 
 ## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Found a way around the sandbox? Please report it
+privately — see [SECURITY.md](SECURITY.md).
 
 New red-flag patterns, stack recipes, and test fixtures are very welcome. Every new
 pattern should come with a fixture in `tests/fixtures/` and a check in

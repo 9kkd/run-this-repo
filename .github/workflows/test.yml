@@ -7,5 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash -n scripts/*.sh && python3 -m py_compile scripts/inspect_repo.py
-      - run: bash tests/test_inspect.sh
+      - name: Syntax
+        run: bash -n scripts/*.sh && python3 -m py_compile scripts/inspect_repo.py
+      - name: ShellCheck
+        run: shellcheck -S warning scripts/*.sh tests/*.sh
+      - name: Inspector tests
+        run: bash tests/test_inspect.sh
+      - name: Sandbox smoke test (real Docker)
+        run: |
+          ws="$(mktemp -d)"; cp -r tests/fixtures/clean "$ws/repo"
+          bash scripts/sandbox_run.sh --repo "$ws/repo" --image python:3.12-slim \
+            --install 'pip install --no-cache-dir -q -r requirements.txt' \
+            --run 'python -c "import flask, os; assert os.getuid() == 1000; print(\"ok\")"' --timeout 300

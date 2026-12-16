@@ -62,6 +62,7 @@ chmod -R u+rwX,go+rX "$work"
 if [[ "$(id -u)" == "0" ]]; then chown -R 1000:1000 "$work"; fi
 
 name="rtr-$(basename "$ws" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)-$$"
+# shellcheck disable=SC2054  # commas belong to --tmpfs options
 common=(
   --rm --init
   --user 1000:1000

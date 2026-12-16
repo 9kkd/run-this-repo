@@ -1,0 +1,23 @@
+name: Repo didn't run · مشروع ما اشتغل
+description: The skill could not install or run a repository
+labels: ["stack-support"]
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: Repository · المستودع
+      placeholder: https://github.com/owner/repo
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened · وش صار
+      description: The plan Claude proposed and the end of the sandbox log (remove any secrets).
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment · البيئة
+      placeholder: Claude Code on macOS, Docker Desktop 4.x

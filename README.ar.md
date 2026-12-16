@@ -36,10 +36,10 @@
 
 **Claude Code:**
 ```bash
-git clone https://github.com/<you>/run-this-repo ~/.claude/skills/run-this-repo
+git clone https://github.com/9kkd/run-this-repo ~/.claude/skills/run-this-repo
 ```
 
-**تطبيقات Claude:** نزّل المستودع كملف ZIP وارفعه من الإعدادات ← القدرات ← المهارات.
+**تطبيقات Claude:** نزّل ملف `run-this-repo.zip` من [آخر إصدار](https://github.com/9kkd/run-this-repo/releases/latest) وارفعه من الإعدادات ← القدرات ← المهارات.
 
 بعدها قل بس: «شغّل لي https://github.com/owner/repo».
 

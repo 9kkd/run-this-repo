@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # variables are read inside eval'd checks
 # Static-inspection tests. Runs nothing from the fixtures.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
