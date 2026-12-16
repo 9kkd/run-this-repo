@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# sandbox_run.sh — install and run a cloned repository inside a locked-down Docker container.
+#
+# Usage:
+#   sandbox_run.sh --repo <clone-path> --image <image> --install '<cmd>' --run '<cmd>'
+#                  [--port N]... [--run-network] [--timeout SECONDS] [--memory 2g] [--cpus 2]
+#                  [--env KEY=VALUE]... [--keep]
+#
+# Phases:
+#   1. install — network ON (to fetch dependencies), repo copy mounted read-write
+#   2. run     — network OFF unless --run-network; ports published on 127.0.0.1 only
+# The original clone is never mounted; a fresh copy is.
+set -euo pipefail
+
+die() { echo "sandbox: $*" >&2; exit 1; }
+
+repo="" image="" install="true" run="" timeout=300 memory="2g" cpus="2" pids=512
+run_network=0 keep=0
+ports=() envs=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo) repo="$2"; shift 2 ;;
+    --image) image="$2"; shift 2 ;;
+    --install) install="$2"; shift 2 ;;
+    --run) run="$2"; shift 2 ;;
+    --port) [[ "$2" =~ ^[0-9]{1,5}$ ]] || die "bad port: $2"; ports+=("$2"); shift 2 ;;
+    --run-network) run_network=1; shift ;;
+    --timeout) [[ "$2" =~ ^[0-9]+$ ]] || die "bad timeout"; timeout="$2"; shift 2 ;;
+    --memory) memory="$2"; shift 2 ;;
+    --cpus) cpus="$2"; shift 2 ;;
+    --env) [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "bad --env: $2"; envs+=("-e" "$2"); shift 2 ;;
+    --keep) keep=1; shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+[[ -n "$repo" && -d "$repo" ]] || die "--repo must be an existing directory"
+[[ -n "$image" ]] || die "--image is required"
+[[ "$image" =~ ^[a-z0-9./:_@-]+$ ]] || die "suspicious image name: $image"
+[[ -n "$run" ]] || die "--run is required"
+
+command -v docker >/dev/null || die "docker is not installed. Refusing to run on the host."
+docker info >/dev/null 2>&1 || die "docker daemon is not reachable. Refusing to run on the host."
+
+ws="$(cd "$repo/.." && pwd)"
+work="$ws/sandbox-copy"
+rm -rf "$work"
+# Copy without .git (keeps hooks/config out) and without following symlinks.
+mkdir -p "$work/.rtr-home" "$work/.rtr-bin"
+tar -C "$repo" --exclude=.git -cf - . | tar -C "$work" -xf -
+chmod -R u+rwX,go+rX "$work"
+# Container runs as uid 1000; make the copy writable for it.
+if [[ "$(id -u)" == "0" ]]; then chown -R 1000:1000 "$work"; fi
+
+name="rtr-$(basename "$ws" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)-$$"
+common=(
+  --rm --init
+  --user 1000:1000
+  --cap-drop ALL
+  --security-opt no-new-privileges
+  --memory "$memory" --memory-swap "$memory" --cpus "$cpus" --pids-limit "$pids"
+  --read-only --tmpfs /tmp:rw,exec,size=1g
+  # HOME lives inside the copy so dependencies installed in phase 1 survive into phase 2.
+  -e HOME=/work/.rtr-home -e CI=1 -e npm_config_update_notifier=false -e PIP_DISABLE_PIP_VERSION_CHECK=1
+  -e PYTHONUSERBASE=/work/.rtr-home/.local -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  -e CARGO_HOME=/work/.rtr-home/.cargo -e GOPATH=/work/.rtr-home/go -e GOCACHE=/work/.rtr-home/.cache/go
+  -e PATH=/work/.rtr-bin:/work/.rtr-home/.local/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  -v "$work:/work:rw" -w /work
+  --label run-this-repo=1
+)
+# pip installs into the user base since the image's site-packages is read-only.
+pip_user=(-e PIP_USER=1)
+
+log="$ws/sandbox.log"
+: >"$log"
+echo "== image: $image" | tee -a "$log"
+docker pull --quiet "$image" >/dev/null 2>&1 || docker image inspect "$image" >/dev/null 2>&1 || die "cannot pull image $image"
+
+echo "== phase 1/2: install (network on): $install" | tee -a "$log"
+set +e
+timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${envs[@]}" \
+  --name "$name-install" --network bridge \
+  "$image" sh -c "$install" 2>&1 | tee -a "$log"
+install_rc=${PIPESTATUS[0]}
+set -e
+echo "== install exit code: $install_rc" | tee -a "$log"
+if [[ $install_rc -ne 0 ]]; then
+  echo "RESULT=install_failed LOG=$log"; exit 3
+fi
+
+net=(--network none)
+[[ $run_network -eq 1 ]] && net=(--network bridge)
+pub=()
+for p in "${ports[@]}"; do pub+=(-p "127.0.0.1:$p:$p"); done
+if [[ ${#ports[@]} -gt 0 && $run_network -eq 0 ]]; then
+  # Docker cannot publish ports from a network without outbound access, so serving
+  # a port means the container also gets outbound network. Make that a conscious choice.
+  die "--port needs --run-network (Docker cannot publish ports from an isolated network). Confirm with the user, then pass --run-network."
+fi
+
+echo "== phase 2/2: run (network $([[ $run_network -eq 1 ]] && echo on || echo off)): $run" | tee -a "$log"
+[[ ${#ports[@]} -gt 0 ]] && echo "== ports: ${ports[*]} -> http://127.0.0.1:<port>" | tee -a "$log"
+set +e
+timeout --kill-after=10 "$timeout" docker run "${common[@]}" "${pip_user[@]}" "${envs[@]}" "${net[@]}" "${pub[@]}" \
+  --name "$name-run" "$image" sh -c "$run" 2>&1 | tee -a "$log"
+run_rc=${PIPESTATUS[0]}
+set -e
+docker rm -f "$name-run" >/dev/null 2>&1 || true
+[[ $keep -eq 1 ]] || rm -rf "$work"
+if [[ $run_rc -eq 124 ]]; then
+  echo "RESULT=timeout_reached LOG=$log   (normal for servers: it ran until the time limit)"
+elif [[ $run_rc -eq 0 ]]; then
+  echo "RESULT=ok LOG=$log"
+else
+  echo "RESULT=run_failed EXIT=$run_rc LOG=$log"; exit 4
+fi

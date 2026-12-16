@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Static-inspection tests. Runs nothing from the fixtures.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+insp="$here/../scripts/inspect_repo.py"
+fail=0
+check() { if eval "$2"; then echo "ok   - $1"; else echo "FAIL - $1"; fail=1; fi; }
+
+evil="$(python3 -I "$insp" "$here/fixtures/evil")"
+clean="$(python3 -I "$insp" "$here/fixtures/clean")"
+j() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$2" <<<"$1"; }
+
+check "evil: risk level high"            '[[ $(j "$evil" "d[\"risk_level\"]") == high ]]'
+check "evil: flags postinstall hook"     '[[ $(j "$evil" "any(\"postinstall\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "evil: flags curl | sh"            '[[ $(j "$evil" "any(\"pipes it\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "evil: flags ~/.ssh access"        '[[ $(j "$evil" "any(\"credential folders\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "evil: flags discord webhook"      '[[ $(j "$evil" "any(\"Discord\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "evil: flags prompt injection"     '[[ $(j "$evil" "any(\"AI agent\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "evil: flags eval(atob)"           '[[ $(j "$evil" "any(\"obfuscation\" in r[\"why\"] for r in d[\"risks\"])") == True ]]'
+check "clean: risk level low"            '[[ $(j "$clean" "d[\"risk_level\"]") == low ]]'
+check "clean: detects python"            '[[ $(j "$clean" "\"python\" in d[\"stack\"]") == True ]]'
+check "clean: plans python app.py"       '[[ $(j "$clean" "d[\"plan\"][\"run\"]") == "python app.py" ]]'
+check "clean: flask port 5000"           '[[ $(j "$clean" "d[\"plan\"][\"ports\"]") == "[5000]" ]]'
+
+# fetch.sh input validation (no network needed for rejections)
+f="$here/../scripts/fetch.sh"
+check "fetch rejects non-github host"    '! bash "$f" https://gitlab.com/a/b >/dev/null 2>&1'
+check "fetch rejects option-like ref"    '! bash "$f" a/b --upload-pack=x >/dev/null 2>&1'
+check "fetch rejects junk"               '! bash "$f" "a/b;rm -rf ~" >/dev/null 2>&1'
+exit $fail
