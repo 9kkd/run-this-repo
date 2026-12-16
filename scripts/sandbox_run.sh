@@ -58,14 +58,19 @@ rm -rf "$work"
 mkdir -p "$work/.rtr-home" "$work/.rtr-bin"
 tar -C "$repo" --exclude=.git -cf - . | tar -C "$work" -xf -
 chmod -R u+rwX,go+rX "$work"
-# Container runs as uid 1000; make the copy writable for it.
-if [[ "$(id -u)" == "0" ]]; then chown -R 1000:1000 "$work"; fi
+# The container never runs as root. It runs as the invoking user's uid/gid so it can
+# write to the copy; if the invoker is root, it runs as 1000 and the copy is chowned.
+if [[ "$(id -u)" == "0" ]]; then
+  cuser="1000:1000"; chown -R 1000:1000 "$work"
+else
+  cuser="$(id -u):$(id -g)"
+fi
 
 name="rtr-$(basename "$ws" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)-$$"
 # shellcheck disable=SC2054  # commas belong to --tmpfs options
 common=(
   --rm --init
-  --user 1000:1000
+  --user "$cuser"
   --cap-drop ALL
   --security-opt no-new-privileges
   --memory "$memory" --memory-swap "$memory" --cpus "$cpus" --pids-limit "$pids"

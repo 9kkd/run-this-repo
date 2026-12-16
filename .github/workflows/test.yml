@@ -18,4 +18,4 @@ jobs:
           ws="$(mktemp -d)"; cp -r tests/fixtures/clean "$ws/repo"
           bash scripts/sandbox_run.sh --repo "$ws/repo" --image python:3.12-slim \
             --install 'pip install --no-cache-dir -q -r requirements.txt' \
-            --run 'python -c "import flask, os; assert os.getuid() == 1000; print(\"ok\")"' --timeout 300
+            --run 'python -c "import flask, os; assert os.getuid() != 0; print(\"ok\")"' --timeout 300
