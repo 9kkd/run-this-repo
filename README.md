@@ -1,4 +1,4 @@
-# run-this-repo — شغّلها لي
+# run-this-repo
 
 [![test](https://github.com/9kkd/run-this-repo/actions/workflows/test.yml/badge.svg)](https://github.com/9kkd/run-this-repo/actions/workflows/test.yml)
 [![release](https://img.shields.io/github/v/release/9kkd/run-this-repo)](https://github.com/9kkd/run-this-repo/releases/latest)
